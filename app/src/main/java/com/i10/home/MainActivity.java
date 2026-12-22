@@ -17,14 +17,12 @@ import android.graphics.Canvas;
 import android.graphics.Path;
 import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.Drawable;
-import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.format.DateFormat;
-import android.view.KeyEvent;
 import android.view.View;
 import android.widget.Toast;
 import java.util.ArrayList;
@@ -115,9 +113,14 @@ public class MainActivity extends Activity implements DashView.Taps {
         phone.keepLinked();
         d.fromAuto = prefs.getBoolean("fromAuto", false);
         if (d.fromAuto) {
-            d.playing = audio().isMusicActive();
-            d.title = "Android Auto";
-            d.artist = d.playing ? "Playing. Tap to open" : "Tap to open";
+            d.playing = phone.autoPlaying();
+            boolean linked = phone.connected();
+            d.title = linked ? phone.title() : "";
+            d.artist = linked ? phone.artist() : "";
+            if (d.title.isEmpty()) {
+                d.title = d.playing ? "Playing from your phone" : "Music from your phone";
+                d.artist = linked ? "Tap to open" : "Connect Bluetooth for song names";
+            }
             return;
         }
         d.playing = phone.playing();
@@ -126,12 +129,17 @@ public class MainActivity extends Activity implements DashView.Taps {
         if (d.title.isEmpty()) { d.title = "Bluetooth music"; d.artist = d.playing ? "Playing from your phone" : "Play a song on your phone"; }
     }
 
-    private AudioManager audio() { return (AudioManager) getSystemService(AUDIO_SERVICE); }
+    /** Package of the app behind the Android Auto button. */
+    private String autoApp() {
+        String saved = prefs.getString("app_auto", null);
+        ComponentName c = saved == null ? null : ComponentName.unflattenFromString(saved);
+        return c == null ? "com.stevenw.headlessunit.android" : c.getPackageName();
+    }
 
     private void music(int what) {
         boolean auto = prefs.getBoolean("fromAuto", false);
-        if (what == DashView.PLAY) { if (auto) PhoneMusic.key(audio(), KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE); else phone.playPause(); }
-        else if (auto) PhoneMusic.key(audio(), what == DashView.NEXT ? KeyEvent.KEYCODE_MEDIA_NEXT : KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+        if (what == DashView.PLAY) { if (auto) phone.autoPlayPause(autoApp()); else phone.playPause(); refresh(); }
+        else if (auto) phone.autoSkip(autoApp(), what == DashView.NEXT);
         else phone.skip(what == DashView.NEXT);
     }
 
@@ -163,7 +171,7 @@ public class MainActivity extends Activity implements DashView.Taps {
             case DashView.PHONE: pick("phone", "Choose the Bluetooth phone app"); break;
             case DashView.RADIO: pick("radio", "Choose the radio app"); break;
             case DashView.AUTO: pick("auto", "Choose the Android Auto app"); break;
-            case DashView.SONG: new AlertDialog.Builder(this).setTitle("Bluetooth music details").setMessage(phone.details()).setPositiveButton("Close", null).show(); break;
+            case DashView.SONG: new AlertDialog.Builder(this).setTitle("Music details").setMessage(phone.details() + "\n\n" + phone.autoDetails(autoApp())).setPositiveButton("Close", null).show(); break;
             case DashView.ALL: go(new Intent(Settings.ACTION_HOME_SETTINGS)); break;
             default: tap(w); break;
         }

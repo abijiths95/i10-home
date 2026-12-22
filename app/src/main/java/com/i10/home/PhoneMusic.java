@@ -1,11 +1,16 @@
 package com.i10.home;
 
+import android.bluetooth.BluetoothAdapter;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.pm.ServiceInfo;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.browse.MediaBrowser;
@@ -37,7 +42,7 @@ class PhoneMusic {
     private MediaController controller;
     private int next;
     private long retryAt;
-    private boolean closed;
+    private boolean closed, autoPaused;
     private String title = "", artist = "", lastSeen = "nothing yet";
 
     PhoneMusic(Context c) {
@@ -158,6 +163,59 @@ class PhoneMusic {
         else controller.getTransportControls().skipToPrevious();
     }
 
+    // ---- Android Auto: the sound comes through the receiver app, but the phone's Bluetooth link still
+    // carries the song name and obeys play and skip, as long as the same phone is connected.
+
+    /** True when a phone is connected for Bluetooth music (profile 11 is the receiving side). */
+    boolean connected() {
+        BluetoothAdapter bt = BluetoothAdapter.getDefaultAdapter();
+        try { return bt != null && bt.isEnabled() && bt.getProfileConnectionState(11) == 2; }
+        catch (RuntimeException e) { return false; }
+    }
+
+    /** The receiver app may keep its sound open while paused, so remember a pause made here. */
+    boolean autoPlaying() {
+        boolean sound = audio.isMusicActive();
+        if (!sound) autoPaused = false;
+        return sound && !autoPaused;
+    }
+
+    void autoPlayPause(String app) {
+        boolean stop = autoPlaying();
+        autoPaused = stop;
+        // No SOUND_ON here: it would move the sound from Android Auto to Bluetooth.
+        if (controller != null && connected()) {
+            if (stop) controller.getTransportControls().pause(); else controller.getTransportControls().play();
+        } else autoKey(app, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+    }
+
+    void autoSkip(String app, boolean forward) {
+        autoPaused = false;
+        if (controller != null && connected()) skip(forward);
+        else autoKey(app, forward ? KeyEvent.KEYCODE_MEDIA_NEXT : KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+    }
+
+    /** Without the Bluetooth link, press the button straight in the receiver app if it listens for one. */
+    private void autoKey(String app, int code) {
+        List<ResolveInfo> ears = context.getPackageManager().queryBroadcastReceivers(new Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(app), 0);
+        if (ears.isEmpty()) { key(audio, code); return; }
+        ComponentName to = new ComponentName(app, ears.get(0).activityInfo.name);
+        for (int press : new int[]{KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP})
+            context.sendBroadcast(new Intent(Intent.ACTION_MEDIA_BUTTON).setComponent(to).putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(press, code)));
+    }
+
+    /** What the receiver app offers to other apps, for working out better support. */
+    String autoDetails(String app) {
+        StringBuilder b = new StringBuilder("Android Auto app: ").append(app);
+        try {
+            PackageInfo i = context.getPackageManager().getPackageInfo(app, PackageManager.GET_RECEIVERS | PackageManager.GET_SERVICES);
+            b.append(" ").append(i.versionName);
+            if (i.receivers != null) for (ActivityInfo r : i.receivers) if (r.exported) b.append("\n  R ").append(r.name);
+            if (i.services != null) for (ServiceInfo s : i.services) if (s.exported) b.append("\n  S ").append(s.name);
+        } catch (PackageManager.NameNotFoundException e) { b.append(" (not found)"); }
+        return b.toString();
+    }
+
     /** Presses a media button for whichever app is playing, such as Android Auto. */
     static void key(AudioManager a, int code) {
         a.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
@@ -165,7 +223,7 @@ class PhoneMusic {
     }
 
     String details() {
-        StringBuilder b = new StringBuilder("Buttons linked: ").append(controller == null ? "no" : "yes");
+        StringBuilder b = new StringBuilder("Phone connected for music: ").append(connected() ? "yes" : "no").append("\nButtons linked: ").append(controller == null ? "no" : "yes");
         b.append("\nSong name: ").append(title().isEmpty() ? "none" : "received");
         b.append("\nLast announcement: ").append(lastSeen).append("\nServices tried:");
         for (ComponentName c : services) b.append("\n  ").append(c.getClassName());

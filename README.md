@@ -11,5 +11,5 @@ On the stereo:
 - Hold a button to change its app.
 - Tap the OBD2, GPS or Searching badge in the speedometer to choose the OBD2 adapter.
 - Apps > Home screen (last page) brings the old home screen back.
-- Hold the song name to see Bluetooth music details.
+- Hold the song name to see music details.
 - In Apps, hold an icon for app info and uninstall.
