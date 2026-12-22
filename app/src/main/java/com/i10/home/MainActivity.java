@@ -59,8 +59,8 @@ public class MainActivity extends Activity implements DashView.Taps {
         startForegroundService(new Intent(this, DriveService.class)); // starts GPS now that it is allowed
     }
 
-    @Override protected void onResume() { super.onResume(); fullScreen(); handler.removeCallbacks(tick); handler.post(tick); }
-    @Override protected void onPause() { super.onPause(); handler.removeCallbacks(tick); }
+    @Override protected void onResume() { super.onResume(); fullScreen(); view.setActive(true); handler.removeCallbacks(tick); handler.post(tick); }
+    @Override protected void onPause() { super.onPause(); view.setActive(false); handler.removeCallbacks(tick); }
     @Override public void onWindowFocusChanged(boolean focus) { super.onWindowFocusChanged(focus); if (focus) fullScreen(); }
     @Override public void onBackPressed() { closeMenu(); }
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); closeMenu(); } // Home button
@@ -83,17 +83,30 @@ public class MainActivity extends Activity implements DashView.Taps {
         d.date = DateFormat.format("EEEE, d MMMM", t).toString();
         DriveService s = DriveService.now;
         if (s != null) {
-            d.trip = String.format(Locale.US, "Trip %.1f km, %d min", s.tripKm(), s.tripMinutes());
-            if (s.speed() >= 0) d.speed = String.valueOf(s.speed());
-            d.source = s.obdLive() ? "OBD2 adapter connected"
-                    : s.adapterChosen() ? (s.gpsLive() ? "Adapter offline: using GPS" : "Connecting to adapter")
-                    : s.gpsLive() ? "Speed from GPS" : "Waiting for GPS";
-            if (s.rpm() >= 0) d.rpm = String.format(Locale.US, "%,d", s.rpm());
-            if (s.coolant() != Integer.MIN_VALUE) d.temp = s.coolant() + " °C";
-            if (s.kmpl() > 0) d.kmpl = String.format(Locale.US, "%.1f", Math.min(99.9, s.kmpl()));
+            d.speed = s.speed();
+            d.badge = s.obdLive() ? "OBD2" : s.gpsLive() ? "GPS" : "Searching";
+            d.badgeIcon = s.obdLive() ? DashView.I_OBD : s.gpsLive() ? DashView.I_GPS : DashView.I_WAIT;
+            String km = String.format(Locale.US, "%.1f km", s.tripKm());
+            int m = s.tripMinutes();
+            String time = m < 60 ? m + " min" : m / 60 + " h " + m % 60 + " m";
+            if (s.obdLive()) {
+                reading(d, 0, DashView.I_RPM, s.rpm() < 0 ? "--" : String.format(Locale.US, "%,d", s.rpm()), "", "Engine RPM");
+                reading(d, 1, DashView.I_TEMP, s.coolant() == Integer.MIN_VALUE ? "--" : s.coolant() + " °C", "", "Coolant");
+                reading(d, 2, DashView.I_FUEL, s.kmpl() < 0 ? "--" : String.format(Locale.US, "%.1f", Math.min(99.9, s.kmpl())), "kmpl", "Mileage");
+                reading(d, 3, DashView.I_RESET, km, "", "Trip, " + time);
+            } else { // without the adapter these come from GPS
+                reading(d, 0, DashView.I_ROAD, km, "", "Trip distance");
+                reading(d, 1, DashView.I_TIME, time, "", "Driving time");
+                reading(d, 2, DashView.I_RPM, s.average() < 0 ? "--" : s.average() + " km/h", "", "Avg speed");
+                reading(d, 3, DashView.I_RESET, "Reset", "", "New trip");
+            }
         }
         song(d);
         view.show(d);
+    }
+
+    private static void reading(DashView.Data d, int n, int icon, String value, String unit, String name) {
+        d.icon[n] = icon; d.value[n] = value; d.unit[n] = unit; d.name[n] = name;
     }
 
     // ---- music ----
@@ -128,7 +141,6 @@ public class MainActivity extends Activity implements DashView.Taps {
 
     @Override public void tap(int w) {
         switch (w) {
-            case DashView.MAPS: open("maps", "Choose your maps app", "Maps"); break;
             case DashView.PHONE: open("phone", "Choose the Bluetooth phone app", "Bluetooth"); break;
             case DashView.RADIO: open("radio", "Choose the radio app", "Radio"); break;
             case DashView.AUTO: source(true); open("auto", "Choose the Android Auto app", "com.stevenw.headlessunit.android"); break;
@@ -148,7 +160,6 @@ public class MainActivity extends Activity implements DashView.Taps {
     /** Hold a button to change which app it opens. */
     @Override public void hold(int w) {
         switch (w) {
-            case DashView.MAPS: pick("maps", "Choose your maps app"); break;
             case DashView.PHONE: pick("phone", "Choose the Bluetooth phone app"); break;
             case DashView.RADIO: pick("radio", "Choose the radio app"); break;
             case DashView.AUTO: pick("auto", "Choose the Android Auto app"); break;
@@ -201,9 +212,10 @@ public class MainActivity extends Activity implements DashView.Taps {
     private void openMenu(String title) {
         final List<AppsView.Item> items = new ArrayList<>();
         for (App a : apps()) items.add(new AppsView.Item(a.name, a.id));
-        if (choosing == null) items.add(new AppsView.Item("Change launcher", null));
+        if (choosing == null) items.add(new AppsView.Item("Home screen", null));
         menu.show(items, title, prefs.getBoolean("night", true));
         menuOpen = true;
+        view.setActive(false);
         setContentView(menu);
         fullScreen();
         new Thread("icons") {
@@ -222,6 +234,7 @@ public class MainActivity extends Activity implements DashView.Taps {
         if (!menuOpen) return;
         menuOpen = false;
         setContentView(view);
+        view.setActive(true);
         fullScreen();
         refresh();
     }
@@ -237,7 +250,7 @@ public class MainActivity extends Activity implements DashView.Taps {
             Drawable d = target == null ? getPackageManager().getApplicationIcon(getPackageName()) : getPackageManager().getActivityIcon((ComponentName) target);
             if (d instanceof AdaptiveIconDrawable) {
                 Path p = new Path();
-                p.addRoundRect(0, 0, n, n, 26, 26, Path.Direction.CW);
+                p.addRoundRect(0, 0, n, n, 30, 30, Path.Direction.CW);
                 c.clipPath(p);
                 AdaptiveIconDrawable a = (AdaptiveIconDrawable) d;
                 for (Drawable layer : new Drawable[]{a.getBackground(), a.getForeground()})

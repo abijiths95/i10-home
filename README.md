@@ -9,7 +9,7 @@ On the stereo:
 
 - Android Auto opens HeadlessUnit. If an app isn't known, choose it once.
 - Hold a button to change its app.
-- Tap the pill under the speed to choose the OBD2 adapter.
-- All apps > Change launcher brings the old home screen back.
+- Tap the OBD2, GPS or Searching badge in the speedometer to choose the OBD2 adapter.
+- Apps > Home screen (last page) brings the old home screen back.
 - Hold the song name to see Bluetooth music details.
-- In All apps, hold an icon for app info and uninstall.
+- In Apps, hold an icon for app info and uninstall.

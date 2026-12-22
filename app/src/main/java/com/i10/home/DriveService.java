@@ -109,6 +109,8 @@ public class DriveService extends Service implements LocationListener {
     int coolant() { return obdLive() ? obd.coolant : Integer.MIN_VALUE; }
     double tripKm() { return km; }
     int tripMinutes() { return (int) (seconds / 60); }
+    /** km/h over the whole trip, or -1 at the start. */
+    int average() { return seconds > 60 ? (int) Math.round(km / (seconds / 3600)) : -1; }
     /** Trip average, or -1 until there is enough driving to mean anything. */
     double kmpl() { return obdLive() && fuelKm > 0.5 && litres > 0.01 ? fuelKm / litres : -1; }
 
