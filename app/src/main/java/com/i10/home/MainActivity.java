@@ -2,7 +2,6 @@ package com.i10.home;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
@@ -13,15 +12,16 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Path;
+import android.graphics.drawable.AdaptiveIconDrawable;
+import android.graphics.drawable.Drawable;
 import android.media.AudioManager;
-import android.media.MediaMetadata;
-import android.media.session.MediaController;
-import android.media.session.MediaSessionManager;
-import android.media.session.PlaybackState;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.format.DateFormat;
 import android.view.KeyEvent;
@@ -38,11 +38,17 @@ public class MainActivity extends Activity implements DashView.Taps {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private DashView view;
+    private AppsView menu;
+    private boolean menuOpen;
+    private String choosing; // which button the menu is choosing an app for, or null
+    private PhoneMusic phone;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("home", MODE_PRIVATE);
         view = new DashView(this, this);
+        menu = new AppsView(this, menuTaps);
+        phone = new PhoneMusic(this);
         setContentView(view);
         startForegroundService(new Intent(this, DriveService.class));
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
@@ -56,10 +62,12 @@ public class MainActivity extends Activity implements DashView.Taps {
     @Override protected void onResume() { super.onResume(); fullScreen(); handler.removeCallbacks(tick); handler.post(tick); }
     @Override protected void onPause() { super.onPause(); handler.removeCallbacks(tick); }
     @Override public void onWindowFocusChanged(boolean focus) { super.onWindowFocusChanged(focus); if (focus) fullScreen(); }
-    @Override public void onBackPressed() { } // a home screen has nowhere to go back to
+    @Override public void onBackPressed() { closeMenu(); }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); closeMenu(); } // Home button
+    @Override protected void onDestroy() { super.onDestroy(); phone.close(); }
 
     private void fullScreen() {
-        view.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+        (menuOpen ? menu : view).setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
 
@@ -90,58 +98,31 @@ public class MainActivity extends Activity implements DashView.Taps {
 
     // ---- music ----
 
-    private boolean canReadSongs() {
-        String on = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
-        return on != null && on.contains(getPackageName());
-    }
-
-    private MediaController player() {
-        if (!canReadSongs()) return null;
-        try {
-            MediaSessionManager m = (MediaSessionManager) getSystemService(Context.MEDIA_SESSION_SERVICE);
-            List<MediaController> all = m.getActiveSessions(new ComponentName(this, MediaListener.class));
-            for (MediaController c : all) if (playing(c)) return c;
-            return all.isEmpty() ? null : all.get(0);
-        } catch (SecurityException e) { return null; }
-    }
-
-    private static boolean playing(MediaController c) {
-        return c.getPlaybackState() != null && c.getPlaybackState().getState() == PlaybackState.STATE_PLAYING;
-    }
-
     private void song(DashView.Data d) {
-        MediaController c = player();
-        MediaMetadata m = c == null ? null : c.getMetadata();
-        String title = m == null ? null : m.getString(MediaMetadata.METADATA_KEY_TITLE);
-        d.playing = c != null ? playing(c) : ((AudioManager) getSystemService(AUDIO_SERVICE)).isMusicActive();
-        if (title == null || title.isEmpty()) {
-            d.title = d.playing ? "Music playing" : "Music";
-            d.artist = canReadSongs() || lowRam() ? "Tap to open your player" : "Hold here to show song names";
+        phone.keepLinked();
+        d.fromAuto = prefs.getBoolean("fromAuto", false);
+        if (d.fromAuto) {
+            d.playing = audio().isMusicActive();
+            d.title = "Android Auto";
+            d.artist = d.playing ? "Playing. Tap to open" : "Tap to open";
             return;
         }
-        d.title = title;
-        String artist = m.getString(MediaMetadata.METADATA_KEY_ARTIST);
-        d.artist = artist == null ? "" : artist;
-        long len = m.getLong(MediaMetadata.METADATA_KEY_DURATION);
-        PlaybackState st = c.getPlaybackState();
-        if (len > 0 && st != null) {
-            long pos = st.getPosition();
-            if (d.playing) pos += (long) ((SystemClock.elapsedRealtime() - st.getLastPositionUpdateTime()) * st.getPlaybackSpeed());
-            pos = Math.max(0, Math.min(len, pos));
-            d.progress = pos / (float) len;
-            d.pos = clock(pos);
-            d.len = clock(len);
-        }
+        d.playing = phone.playing();
+        d.title = phone.title();
+        d.artist = phone.artist();
+        if (d.title.isEmpty()) { d.title = "Bluetooth music"; d.artist = d.playing ? "Playing from your phone" : "Play a song on your phone"; }
     }
 
-    private static String clock(long ms) { return String.format(Locale.US, "%d:%02d", ms / 60000, ms / 1000 % 60); }
-    private boolean lowRam() { return ((ActivityManager) getSystemService(ACTIVITY_SERVICE)).isLowRamDevice(); }
+    private AudioManager audio() { return (AudioManager) getSystemService(AUDIO_SERVICE); }
 
-    private void mediaKey(int key) {
-        AudioManager a = (AudioManager) getSystemService(AUDIO_SERVICE);
-        a.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, key));
-        a.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, key));
+    private void music(int what) {
+        boolean auto = prefs.getBoolean("fromAuto", false);
+        if (what == DashView.PLAY) { if (auto) PhoneMusic.key(audio(), KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE); else phone.playPause(); }
+        else if (auto) PhoneMusic.key(audio(), what == DashView.NEXT ? KeyEvent.KEYCODE_MEDIA_NEXT : KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+        else phone.skip(what == DashView.NEXT);
     }
+
+    private void source(boolean auto) { prefs.edit().putBoolean("fromAuto", auto).apply(); refresh(); }
 
     // ---- taps ----
 
@@ -150,14 +131,14 @@ public class MainActivity extends Activity implements DashView.Taps {
             case DashView.MAPS: open("maps", "Choose your maps app", "Maps"); break;
             case DashView.PHONE: open("phone", "Choose the Bluetooth phone app", "Bluetooth"); break;
             case DashView.RADIO: open("radio", "Choose the radio app", "Radio"); break;
-            case DashView.YTMUSIC: open("ytmusic", "Choose an app for this button", "YT Music"); break;
-            case DashView.SONG: open("music", "Choose your music app", "YT Music"); break;
-            case DashView.SETTINGS: go(new Intent(Settings.ACTION_SETTINGS)); break;
+            case DashView.AUTO: source(true); open("auto", "Choose the Android Auto app", "com.stevenw.headlessunit.android"); break;
+            case DashView.SONG: tap(prefs.getBoolean("fromAuto", false) ? DashView.AUTO : DashView.PHONE); break;
+            case DashView.FROM_BT: source(false); break;
+            case DashView.FROM_AUTO: source(true); break;
+            case DashView.SETTINGS: open("settings", "Choose the settings app", "Settings"); break;
             case DashView.ALL: allApps(); break;
             case DashView.THEME: prefs.edit().putBoolean("night", !prefs.getBoolean("night", true)).apply(); refresh(); break;
-            case DashView.PREV: mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS); break;
-            case DashView.PLAY: mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE); break;
-            case DashView.NEXT: mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT); break;
+            case DashView.PREV: case DashView.PLAY: case DashView.NEXT: music(w); break;
             case DashView.RESET: askReset(); break;
             case DashView.SOURCE: chooseAdapter(); break;
             default: break;
@@ -170,11 +151,8 @@ public class MainActivity extends Activity implements DashView.Taps {
             case DashView.MAPS: pick("maps", "Choose your maps app"); break;
             case DashView.PHONE: pick("phone", "Choose the Bluetooth phone app"); break;
             case DashView.RADIO: pick("radio", "Choose the radio app"); break;
-            case DashView.YTMUSIC: pick("ytmusic", "Choose an app for this button"); break;
-            case DashView.SONG:
-                if (canReadSongs() || lowRam()) pick("music", "Choose your music app");
-                else go(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
-                break;
+            case DashView.AUTO: pick("auto", "Choose the Android Auto app"); break;
+            case DashView.SONG: new AlertDialog.Builder(this).setTitle("Bluetooth music details").setMessage(phone.details()).setPositiveButton("Close", null).show(); break;
             case DashView.ALL: go(new Intent(Settings.ACTION_HOME_SETTINGS)); break;
             default: tap(w); break;
         }
@@ -190,6 +168,7 @@ public class MainActivity extends Activity implements DashView.Taps {
         Intent i = null;
         if (saved != null) i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(ComponentName.unflattenFromString(saved));
         if (i != null && getPackageManager().resolveActivity(i, 0) == null) i = null; // app was removed
+        if (i == null && usual.contains(".")) i = getPackageManager().getLaunchIntentForPackage(usual);
         if (i == null) for (App a : apps()) if (a.name.trim().equalsIgnoreCase(usual)) { // name shown under the icon on this stereo
             i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(a.id);
             break;
@@ -214,30 +193,75 @@ public class MainActivity extends Activity implements DashView.Taps {
         return out;
     }
 
-    private void pick(final String key, String title) {
-        final List<App> all = apps();
-        String[] names = new String[all.size()];
-        for (int i = 0; i < names.length; i++) names[i] = all.get(i).name;
-        new AlertDialog.Builder(this).setTitle(title).setItems(names, new DialogInterface.OnClickListener() {
-            @Override public void onClick(DialogInterface di, int n) {
-                prefs.edit().putString("app_" + key, all.get(n).id.flattenToString()).apply();
-                Toast.makeText(MainActivity.this, all.get(n).name + " saved. Hold the button to change it.", Toast.LENGTH_LONG).show();
+    // ---- app menu ----
+
+    private void pick(String key, String title) { choosing = key; openMenu(title); }
+    private void allApps() { choosing = null; openMenu("Apps"); }
+
+    private void openMenu(String title) {
+        final List<AppsView.Item> items = new ArrayList<>();
+        for (App a : apps()) items.add(new AppsView.Item(a.name, a.id));
+        if (choosing == null) items.add(new AppsView.Item("Change launcher", null));
+        menu.show(items, title, prefs.getBoolean("night", true));
+        menuOpen = true;
+        setContentView(menu);
+        fullScreen();
+        new Thread("icons") {
+            @Override public void run() {
+                for (AppsView.Item i : items) {
+                    Bitmap b = icons.get(i.target);
+                    if (b == null) { b = icon(i.target); icons.put(i.target, b); }
+                    i.icon = b;
+                    menu.postInvalidate();
+                }
             }
-        }).setNegativeButton("Cancel", null).show();
+        }.start();
     }
 
-    private void allApps() {
-        final List<App> all = apps();
-        String[] names = new String[all.size() + 1];
-        names[0] = "Change home screen (go back to the old one)";
-        for (int i = 1; i < names.length; i++) names[i] = all.get(i - 1).name;
-        new AlertDialog.Builder(this).setTitle("All apps").setItems(names, new DialogInterface.OnClickListener() {
-            @Override public void onClick(DialogInterface di, int n) {
-                if (n == 0) go(new Intent(Settings.ACTION_HOME_SETTINGS));
-                else go(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(all.get(n - 1).id));
-            }
-        }).setNegativeButton("Close", null).show();
+    private void closeMenu() {
+        if (!menuOpen) return;
+        menuOpen = false;
+        setContentView(view);
+        fullScreen();
+        refresh();
     }
+
+    private final java.util.Map<Object, Bitmap> icons = Collections.synchronizedMap(new java.util.HashMap<Object, Bitmap>());
+
+    /** Gives every icon the same size; newer layered icons get rounded square corners to match the stereo's own. */
+    private Bitmap icon(Object target) {
+        int n = AppsView.ICON;
+        Bitmap b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        try {
+            Drawable d = target == null ? getPackageManager().getApplicationIcon(getPackageName()) : getPackageManager().getActivityIcon((ComponentName) target);
+            if (d instanceof AdaptiveIconDrawable) {
+                Path p = new Path();
+                p.addRoundRect(0, 0, n, n, 26, 26, Path.Direction.CW);
+                c.clipPath(p);
+                AdaptiveIconDrawable a = (AdaptiveIconDrawable) d;
+                for (Drawable layer : new Drawable[]{a.getBackground(), a.getForeground()})
+                    if (layer != null) { layer.setBounds(-n / 4, -n / 4, n + n / 4, n + n / 4); layer.draw(c); }
+            } else { d.setBounds(0, 0, n, n); d.draw(c); }
+        } catch (Exception ignored) { } // app removed while the menu was opening
+        return b;
+    }
+
+    private final AppsView.Taps menuTaps = new AppsView.Taps() {
+        @Override public void closed() { closeMenu(); }
+        @Override public void picked(AppsView.Item i) {
+            ComponentName id = (ComponentName) i.target;
+            if (choosing != null) {
+                prefs.edit().putString("app_" + choosing, id.flattenToString()).apply();
+                closeMenu();
+                Toast.makeText(MainActivity.this, i.name + " saved. Hold the button to change it.", Toast.LENGTH_LONG).show();
+            } else if (id == null) go(new Intent(Settings.ACTION_HOME_SETTINGS));
+            else { go(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(id)); closeMenu(); }
+        }
+        @Override public void held(AppsView.Item i) { // app info, where it can be uninstalled
+            if (i.target != null) go(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ((ComponentName) i.target).getPackageName())));
+        }
+    };
 
     private void askReset() {
         new AlertDialog.Builder(this).setTitle("Reset trip?").setPositiveButton("Reset", new DialogInterface.OnClickListener() {

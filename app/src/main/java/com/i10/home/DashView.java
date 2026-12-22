@@ -14,19 +14,18 @@ import android.view.View;
 
 /** The whole dashboard: one ready-made picture with live text drawn over it. Sizes are on a 1066.67 x 600 grid. */
 class DashView extends View {
-    static final int NONE = -1, MAPS = 0, PHONE = 1, RADIO = 2, YTMUSIC = 3, SETTINGS = 4, ALL = 5, THEME = 6,
-            PREV = 7, PLAY = 8, NEXT = 9, SONG = 10, RESET = 11, SOURCE = 12;
+    static final int NONE = -1, MAPS = 0, AUTO = 1, PHONE = 2, RADIO = 3, SETTINGS = 4, ALL = 5, THEME = 6,
+            PREV = 7, PLAY = 8, NEXT = 9, SONG = 10, RESET = 11, SOURCE = 12, FROM_BT = 13, FROM_AUTO = 14;
 
     interface Taps { void tap(int what); void hold(int what); }
 
     static final class Data {
-        String clock = "", date = "", trip = "", speed = "--", source = "", title = "", artist = "", pos = "", len = "", rpm = "--", temp = "--", kmpl = "--";
-        float progress;
-        boolean playing, night = true;
+        String clock = "", date = "", trip = "", speed = "--", source = "", title = "", artist = "", rpm = "--", temp = "--", kmpl = "--";
+        boolean playing, fromAuto, night = true;
     }
 
     private static final float W = 1066.67f, H = 600;
-    private static final String[] RAIL = {"Maps", "Phone", "Radio", "YT Music", "Settings", "All apps", ""};
+    private static final String[] RAIL = {"Maps", "Android Auto", "Phone", "Radio", "Settings", "All apps", ""};
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Typeface light = Typeface.create("sans-serif-light", Typeface.NORMAL), normal = Typeface.create("sans-serif", Typeface.NORMAL), medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private final RectF r = new RectF();
@@ -42,7 +41,7 @@ class DashView extends View {
     DashView(Context c, Taps taps) {
         super(c);
         this.taps = taps;
-        tri.moveTo(565, 520); tri.lineTo(565, 548); tri.lineTo(588, 534); tri.close();
+        tri.moveTo(472, 520); tri.lineTo(472, 548); tri.lineTo(495, 534); tri.close();
     }
 
     void show(Data data) { d = data; invalidate(); }
@@ -58,7 +57,7 @@ class DashView extends View {
             bgNight = d.night;
         }
         int ink = d.night ? 0xFFF1F2F3 : 0xFF14171A, sub = d.night ? 0xFFA4ABB2 : 0xFF4B5359;
-        int accent = d.night ? 0xFFE0523F : 0xFFB3261E, on = d.night ? 0xFF111316 : 0xFFFFFFFF;
+        int on = d.night ? 0xFF111316 : 0xFFFFFFFF;
         c.drawColor(d.night ? 0xFF0E1013 : 0xFFDFE2E5);
         c.save();
         c.translate(dx, dy);
@@ -66,24 +65,26 @@ class DashView extends View {
         r.set(0, 0, W, H);
         c.drawBitmap(bg, null, r, p);
 
-        text(c, d.clock, 32, 88, 72, 300, ink, light, Paint.Align.LEFT);
-        text(c, d.date, 34, 122, 20, 300, ink, normal, Paint.Align.LEFT);
-        text(c, d.trip, 62, 159, 17, 200, sub, normal, Paint.Align.LEFT);
+        text(c, d.clock, 32, 78, 60, 250, ink, light, Paint.Align.LEFT);
+        text(c, d.date, 34, 106, 17, 270, sub, normal, Paint.Align.LEFT);
+        reading(c, d.rpm, "", "Engine RPM", 338, ink, sub);
+        reading(c, d.temp, "", "Coolant", 538, ink, sub);
+        reading(c, d.kmpl, "kmpl", "Mileage", 738, ink, sub);
 
-        text(c, d.speed, 928, 184, 184, 340, ink, light, Paint.Align.RIGHT);
-        text(c, "km/h", 926, 226, 22, 80, sub, normal, Paint.Align.RIGHT);
-        text(c, d.source, 814, 277, 17, 208, ink, normal, Paint.Align.CENTER);
+        text(c, d.trip, 62, 157, 17, 230, sub, normal, Paint.Align.LEFT);
+        text(c, d.speed, 928, 318, 210, 410, ink, light, Paint.Align.RIGHT);
+        text(c, "km/h", 926, 356, 22, 80, sub, normal, Paint.Align.RIGHT);
+        text(c, d.source, 814, 413, 17, 208, ink, normal, Paint.Align.CENTER);
 
-        reading(c, "RPM", d.rpm, "", 383, ink, sub);
-        reading(c, "Coolant", d.temp, "", 461, ink, sub);
-        reading(c, "Mileage", d.kmpl, "kmpl", 539, ink, sub);
-
-        text(c, d.title, 34, 527, 24, 400, ink, normal, Paint.Align.LEFT);
-        text(c, d.artist, 34, 555, 17, 270, sub, normal, Paint.Align.LEFT);
-        if (!d.len.isEmpty()) text(c, d.pos + " / " + d.len, 436, 555, 16, 120, sub, normal, Paint.Align.RIGHT);
-        if (d.progress > 0) { p.setColor(accent); c.drawRect(34, 486.5f, 34 + 634 * Math.min(1, d.progress), 489.5f, p); }
+        text(c, d.title, 34, 528, 23, 330, ink, normal, Paint.Align.LEFT);
+        text(c, d.artist, 34, 556, 17, 330, sub, normal, Paint.Align.LEFT);
         p.setColor(on);
-        if (d.playing) { c.drawRect(564, 521, 570, 547, p); c.drawRect(578, 521, 584, 547, p); } else c.drawPath(tri, p);
+        if (d.playing) { c.drawRect(471, 521, 477, 547, p); c.drawRect(485, 521, 491, 547, p); } else c.drawPath(tri, p);
+        p.setColor(ink);
+        if (d.fromAuto) r.set(798, 512, 928, 558); else r.set(668, 512, 798, 558);
+        c.drawRoundRect(r, 8, 8, p);
+        text(c, "Bluetooth", 733, 540, 16, 116, d.fromAuto ? ink : on, normal, Paint.Align.CENTER);
+        text(c, "Android Auto", 863, 540, 16, 116, d.fromAuto ? on : ink, normal, Paint.Align.CENTER);
 
         for (int i = 0; i < 7; i++)
             text(c, i == THEME ? (d.night ? "Day" : "Night") : RAIL[i], 1007, 30 + 77.1f * i + 60, 15, 92, sub, normal, Paint.Align.CENTER);
@@ -91,15 +92,11 @@ class DashView extends View {
         c.restore();
     }
 
-    /** One row of the engine list: name on the left, value on the right. */
-    private void reading(Canvas c, String name, String value, String unit, float y, int ink, int sub) {
-        text(c, name, 740, y, 18, 84, sub, normal, Paint.Align.LEFT);
-        float right = 928;
-        if (!unit.isEmpty()) {
-            text(c, unit, right, y, 17, 50, sub, normal, Paint.Align.RIGHT);
-            right -= p.measureText(unit) + 6;
-        }
-        text(c, value, right, y, 28, right - 820, ink, normal, Paint.Align.RIGHT);
+    /** One reading in the top row: value (with its unit) over its name, beside the icon. */
+    private void reading(Canvas c, String value, String unit, String name, float x, int ink, int sub) {
+        text(c, value, x + 44, 70, 30, 100, ink, normal, Paint.Align.LEFT);
+        if (!unit.isEmpty()) { float end = x + 44 + p.measureText(value) + 6; text(c, unit, end, 70, 17, 60, sub, normal, Paint.Align.LEFT); }
+        text(c, name, x + 44, 98, 16, 140, sub, normal, Paint.Align.LEFT);
     }
 
     /** Draws one line, shrinking then trimming it so it always fits. */
@@ -117,17 +114,19 @@ class DashView extends View {
 
     private void area(int what) {
         if (what <= THEME) { float t = 30 + 77.1f * what; r.set(956, t, 1058, t + 77); }
-        else if (what == PREV) r.set(460, 494, 534, 574);
-        else if (what == PLAY) r.set(534, 494, 614, 574);
-        else if (what == NEXT) r.set(614, 494, 690, 574);
-        else if (what == SONG) r.set(24, 494, 448, 574);
-        else if (what == RESET) r.set(24, 132, 270, 176);
-        else r.set(694, 240, 934, 302);
+        else if (what == PREV) r.set(368, 494, 440, 574);
+        else if (what == PLAY) r.set(441, 494, 521, 574);
+        else if (what == NEXT) r.set(522, 494, 594, 574);
+        else if (what == SONG) r.set(24, 494, 366, 574);
+        else if (what == RESET) r.set(24, 130, 300, 174);
+        else if (what == SOURCE) r.set(694, 378, 934, 437);
+        else if (what == FROM_BT) r.set(662, 502, 798, 568);
+        else r.set(798, 502, 934, 568);
     }
 
     int hit(float px, float py) {
         float x = (px - dx) / scale, y = (py - dy) / scale;
-        for (int i = 0; i <= SOURCE; i++) { area(i); if (r.contains(x, y)) return i; }
+        for (int i = 0; i <= FROM_AUTO; i++) { area(i); if (r.contains(x, y)) return i; }
         return NONE;
     }
 
